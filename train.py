@@ -225,6 +225,12 @@ def train(hyp, opt, device, callbacks):
         model = Model(cfg, ch=3, nc=nc, anchors=hyp.get("anchors")).to(device)  # create
     amp = check_amp(model)  # check AMP
 
+    # Teacher model for distillation
+    teacher = None
+    if opt.teacher_weight:
+        teacher = attempt_load(opt.teacher_weight, device)
+        teacher.eval()
+
     # Freeze
     freeze = [f"model.{x}." for x in (freeze if len(freeze) > 1 else range(freeze[0]))]  # layers to freeze
     for k, v in model.named_parameters():
@@ -413,7 +419,11 @@ def train(hyp, opt, device, callbacks):
             # Forward
             with torch.cuda.amp.autocast(amp):
                 pred = model(imgs)  # forward
-                loss, loss_items = compute_loss(pred, targets.to(device))  # loss scaled by batch_size
+                teacher_pred = None
+                if teacher is not None:
+                    with torch.no_grad():
+                        teacher_pred = teacher(imgs)
+                loss, loss_items = compute_loss(pred, targets.to(device), teacher_pred, opt.T, opt.soft_target_loss_weight, opt.ce_loss_weight)  # loss scaled by batch_size
                 if RANK != -1:
                     loss *= WORLD_SIZE  # gradient averaged between devices in DDP mode
                 if opt.quad:
@@ -603,6 +613,12 @@ def parse_opt(known=False):
     parser.add_argument("--save-period", type=int, default=-1, help="Save checkpoint every x epochs (disabled if < 1)")
     parser.add_argument("--seed", type=int, default=0, help="Global training seed")
     parser.add_argument("--local_rank", type=int, default=-1, help="Automatic DDP Multi-GPU argument, do not modify")
+
+    # Knowledge Distillation arguments
+    parser.add_argument('--teacher_weight', type=str, default='', help='teacher model weights path')
+    parser.add_argument('--T', type=float, default=2.0, help='temperature for distillation')
+    parser.add_argument('--soft_target_loss_weight', type=float, default=0.25, help='weight for soft target loss')
+    parser.add_argument('--ce_loss_weight', type=float, default=0.75, help='weight for cross entropy loss')
 
     # Logger arguments
     parser.add_argument("--entity", default=None, help="Entity")

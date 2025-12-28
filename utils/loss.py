@@ -138,7 +138,7 @@ class ComputeLoss:
         self.anchors = m.anchors
         self.device = device
 
-    def __call__(self, p, targets):  # predictions, targets
+    def __call__(self, p, targets, teacher_p=None, T=2.0, soft_weight=0.25, ce_weight=0.75):  # predictions, targets
         """Performs forward pass, calculating class, box, and object loss for given predictions and targets."""
         lcls = torch.zeros(1, device=self.device)  # class loss
         lbox = torch.zeros(1, device=self.device)  # box loss
@@ -174,7 +174,14 @@ class ComputeLoss:
                 if self.nc > 1:  # cls loss (only if multiple classes)
                     t = torch.full_like(pcls, self.cn, device=self.device)  # targets
                     t[range(n), tcls[i]] = self.cp
-                    lcls += self.BCEcls(pcls, t)  # BCE
+                    cls_loss = self.BCEcls(pcls, t)  # BCE
+                    if teacher_p is not None:
+                        teacher_cls = teacher_p[i][b, a, gj, gi, 5:5+self.nc]
+                        soft_targets = nn.functional.softmax(teacher_cls / T, dim=-1)
+                        soft_prob = nn.functional.log_softmax(pcls / T, dim=-1)
+                        soft_loss = torch.sum(soft_targets * (soft_targets.log() - soft_prob), dim=-1).mean() * (T ** 2)
+                        cls_loss = ce_weight * cls_loss + soft_weight * soft_loss
+                    lcls += cls_loss
 
             obji = self.BCEobj(pi[..., 4], tobj)
             lobj += obji * self.balance[i]  # obj loss
