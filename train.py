@@ -422,7 +422,8 @@ def train(hyp, opt, device, callbacks):
                 teacher_pred = None
                 if teacher is not None:
                     with torch.no_grad():
-                        teacher_pred = teacher(imgs)
+                        tp = teacher(imgs)
+                        teacher_pred = tp[1] if isinstance(tp, tuple) else tp
                 loss, loss_items = compute_loss(pred, targets.to(device), teacher_pred, opt.T, opt.soft_target_loss_weight, opt.ce_loss_weight)  # loss scaled by batch_size
                 if RANK != -1:
                     loss *= WORLD_SIZE  # gradient averaged between devices in DDP mode
